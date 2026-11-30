@@ -1,0 +1,6 @@
+{
+  "name": "AcadMetric — Academic Performance & Predictive Analytics",
+  "description": "Deep interactive analytics, curriculum telemetry, and predictive modeling for student unit performance and graduation forecasting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
