@@ -355,49 +355,93 @@ export const TrajectoryForecastChart: React.FC<TrajectoryForecastChartProps> = (
           })}
         </svg>
 
-        {/* Interactive Hover Detail Strip */}
-        {hoveredPoint && (
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/90 px-3.5 py-2 text-xs">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="font-semibold text-slate-900 dark:text-slate-100">{hoveredPoint.stage.stage}</span>
-              <span className="text-slate-400">·</span>
-              <span className="text-slate-600 dark:text-slate-400">{hoveredPoint.stage.academicYear}</span>
-              <span className="text-slate-400">·</span>
-              <span className="font-mono text-slate-700 dark:text-slate-300">
-                {hoveredPoint.stage.totalUnits} units ({hoveredPoint.stage.totalCredits} cr)
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-4 font-mono tabular-nums">
-              {hoveredPoint.stage.weightedMeanScore !== null ? (
-                <>
-                  <span className="text-blue-700 dark:text-blue-300">
-                    Stage Avg: {hoveredPoint.stage.weightedMeanScore.toFixed(1)}%
-                  </span>
-                  <span className="text-slate-600 dark:text-slate-300">
-                    Cum Avg: {hoveredPoint.stage.cumulativeWeightedAvg?.toFixed(1)}%
-                  </span>
-                  <span className="text-emerald-700 dark:text-emerald-400">
-                    Pass {hoveredPoint.stage.passedUnits}/{hoveredPoint.stage.gradedUnits}
-                  </span>
-                  {hoveredPoint.stage.failedUnits > 0 && (
-                    <span className="text-rose-600 dark:text-rose-400">
-                      Fail {hoveredPoint.stage.failedUnits}
-                    </span>
-                  )}
-                  {hoveredPoint.stage.incUnits > 0 && (
-                    <span className="text-amber-600 dark:text-amber-400">
-                      INC {hoveredPoint.stage.incUnits}
-                    </span>
-                  )}
-                </>
-              ) : (
-                <span className="text-blue-700 dark:text-blue-300">
-                  Forecast: {forecastNode?.pred.toFixed(1)}% (90% CI: {forecastNode?.low.toFixed(0)}–{forecastNode?.high.toFixed(0)}%) · {hoveredPoint.stage.pendingUnits} pending
+        {/* Floating Interactive Tooltip */}
+        {hoveredPoint && (() => {
+          const anchorY =
+            hoveredPoint.yScore !== null
+              ? hoveredPoint.yScore
+              : forecastNode && Math.abs(forecastNode.x - hoveredPoint.x) < 1
+              ? forecastNode.y
+              : pad.top + plotH * 0.45;
+          const xPct = (hoveredPoint.x / width) * 100;
+          const yPct = (anchorY / height) * 100;
+          const translateX = xPct < 20 ? '-10%' : xPct > 80 ? '-90%' : '-50%';
+          const placeBelow = yPct < 32;
+
+          return (
+            <div
+              role="tooltip"
+              style={{
+                left: `${xPct}%`,
+                top: `${yPct}%`,
+                transform: `translate(${translateX}, ${placeBelow ? '16px' : 'calc(-100% - 14px)'})`,
+              }}
+              className="pointer-events-none absolute z-30 w-64 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 backdrop-blur-xs p-3 shadow-xl text-xs"
+            >
+              <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-200/80 dark:border-slate-800">
+                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                  {hoveredPoint.stage.stage}
                 </span>
-              )}
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                  {hoveredPoint.stage.academicYear || hoveredPoint.stage.semester}
+                </span>
+              </div>
+              <div className="mt-2 space-y-1 font-mono tabular-nums text-[11px]">
+                {hoveredPoint.stage.weightedMeanScore !== null ? (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500 dark:text-slate-400">Stage Weighted Avg</span>
+                      <span className="font-semibold text-blue-700 dark:text-blue-300">
+                        {hoveredPoint.stage.weightedMeanScore.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500 dark:text-slate-400">Cumulative Avg</span>
+                      <span className="text-slate-800 dark:text-slate-200">
+                        {hoveredPoint.stage.cumulativeWeightedAvg?.toFixed(1) ?? '—'}%
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500 dark:text-slate-400">Stage GPA / Credits</span>
+                      <span className="text-slate-800 dark:text-slate-200">
+                        {hoveredPoint.stage.stageGpa?.toFixed(2) ?? '—'} · {hoveredPoint.stage.totalCredits} cr
+                      </span>
+                    </div>
+                    <div className="flex justify-between pt-1 border-t border-slate-200/60 dark:border-slate-800/60">
+                      <span className="text-emerald-700 dark:text-emerald-400">
+                        Pass {hoveredPoint.stage.passedUnits}/{hoveredPoint.stage.gradedUnits}
+                      </span>
+                      <span className="text-slate-600 dark:text-slate-400">
+                        {hoveredPoint.stage.failedUnits} Fail · {hoveredPoint.stage.incUnits} INC
+                      </span>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500 dark:text-slate-400">OLS Forecast</span>
+                      <span className="font-semibold text-blue-700 dark:text-blue-300">
+                        ~{forecastNode?.pred.toFixed(1)}%
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500 dark:text-slate-400">90% Interval</span>
+                      <span className="text-slate-800 dark:text-slate-200">
+                        {forecastNode?.low.toFixed(0)}–{forecastNode?.high.toFixed(0)}%
+                      </span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="font-sans text-slate-500 dark:text-slate-400">Pending Load</span>
+                      <span className="text-slate-800 dark:text-slate-200">
+                        {hoveredPoint.stage.pendingUnits} units ({hoveredPoint.stage.totalCredits} cr)
+                      </span>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
-          </div>
-        )}
+          );
+        })()}
       </div>
     </div>
   );

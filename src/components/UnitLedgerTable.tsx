@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowDownUp, Download, Search } from 'lucide-react';
+import { ArrowDownUp, Download, Search, X } from 'lucide-react';
 import { AcademicUnitRecord, OutcomeStatus, UnitDomain } from '../types/academic';
 
 interface UnitLedgerTableProps {
@@ -52,18 +52,20 @@ export const UnitLedgerTable: React.FC<UnitLedgerTableProps> = ({
   const domains = useMemo(() => Array.from(new Set(activeRows.map((r) => r.domain))).sort(), [activeRows]);
 
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const tokens = search
+      .trim()
+      .toLowerCase()
+      .split(/\s+/)
+      .filter(Boolean);
     const list = activeRows.filter((u) => {
       if (stageFilter !== 'all' && u.stage !== stageFilter) return false;
       if (domainFilter !== 'all' && u.domain !== domainFilter) return false;
       if (statusFilter !== 'all' && u.outcome !== statusFilter) return false;
-      if (
-        q &&
-        !u.unit.toLowerCase().includes(q) &&
-        !u.description.toLowerCase().includes(q) &&
-        !u.semester.toLowerCase().includes(q)
-      ) {
-        return false;
+      if (tokens.length > 0) {
+        const haystack = `${u.unit} ${u.description} ${u.semester} ${u.stage} ${u.academic_year}`.toLowerCase();
+        if (!tokens.every((tok) => haystack.includes(tok))) {
+          return false;
+        }
       }
       return true;
     });
@@ -185,12 +187,23 @@ export const UnitLedgerTable: React.FC<UnitLedgerTableProps> = ({
           <div className="relative">
             <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
-              type="text"
+              type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search unit code or title..."
-              className="pl-8 pr-3 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 w-52"
+              aria-label="Filter units by name, code, or semester"
+              placeholder="Filter by unit name, code, or semester..."
+              className="pl-8 pr-7 py-1.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-600/30 w-64 sm:w-72"
             />
+            {search && (
+              <button
+                type="button"
+                onClick={() => setSearch('')}
+                aria-label="Clear unit search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
 
           <select

@@ -4,12 +4,14 @@ import {
   BarChart3,
   BookOpen,
   Compass,
+  FileText,
   Moon,
   RotateCcw,
   Sliders,
   Sun,
   Table2,
   Upload,
+  Users,
 } from 'lucide-react';
 import { CatExamScatterChart } from './components/charts/CatExamScatterChart';
 import { DomainPerformanceChart } from './components/charts/DomainPerformanceChart';
@@ -17,10 +19,16 @@ import { GradeStageBarChart } from './components/charts/GradeStageBarChart';
 import { PredictiveSimulatorPanel } from './components/charts/PredictiveSimulatorPanel';
 import { TrajectoryForecastChart } from './components/charts/TrajectoryForecastChart';
 import { DatasetImportModal } from './components/DatasetImportModal';
+import { GraduationRoadmapView } from './components/GraduationRoadmapView';
+import { KpiCardWithTooltip } from './components/KpiCardWithTooltip';
+import { PdfReportModal } from './components/PdfReportModal';
+import { PeerComparisonView } from './components/PeerComparisonView';
+import { OfflineIndicator, PWAInstallControl } from './components/PWAInstallControl';
 import { UnitDetailDrawer } from './components/UnitDetailDrawer';
 import { UnitLedgerTable } from './components/UnitLedgerTable';
 import { generateAcademicReport } from './lib/analytics';
-import { parseCsvText, parseJsonRecords } from './lib/parser';
+import { buildCohortFromMultiStudentRecords, extractDistinctStudents } from './lib/cohort';
+import { deduplicateAttempts, parseCsvText, parseJsonRecords } from './lib/parser';
 import {
   extractSheetFromSession,
   FormattedImportResult,
@@ -28,15 +36,16 @@ import {
   parseAndFormatDatasetFile,
   ParsedWorkbookSession,
 } from './lib/spreadsheet';
-import { AcademicUnitRecord, UnitDomain } from './types/academic';
+import { AcademicUnitRecord, CohortDatasetState, UnitDomain } from './types/academic';
 
-type ActiveTab = 'overview' | 'analytics' | 'predictive' | 'ledger';
+type ActiveTab = 'overview' | 'analytics' | 'predictive' | 'peer' | 'ledger';
 
 const DEDUP_JSON_URL = '/assets/aistudio/student_units_deduplicated_dfc65f7c.json';
 const RAW_ERP_CSV_URL = '/assets/aistudio/Student_Units__3__1__33e55cb9.csv';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('overview');
+  const [overviewSubView, setOverviewSubView] = useState<'all' | 'trajectory' | 'roadmap'>('all');
   const [darkMode, setDarkMode] = useState(false);
   const [dedupUnits, setDedupUnits] = useState<AcademicUnitRecord[]>([]);
   const [allAttempts, setAllAttempts] = useState<AcademicUnitRecord[]>([]);
@@ -48,8 +57,11 @@ export default function App() {
   const [ledgerDomainFilter, setLedgerDomainFilter] = useState<UnitDomain | 'all'>('all');
   const [excludeElectivePool, setExcludeElectivePool] = useState<boolean>(true);
   const [importModalOpen, setImportModalOpen] = useState<boolean>(false);
+  const [pdfModalOpen, setPdfModalOpen] = useState<boolean>(false);
   const [cleaningReport, setCleaningReport] = useState<ImportCleaningReport | null>(null);
   const [workbookSession, setWorkbookSession] = useState<ParsedWorkbookSession | null>(null);
+  const [cohortState, setCohortState] = useState<CohortDatasetState | null>(null);
+  const [multiStudentPool, setMultiStudentPool] = useState<AcademicUnitRecord[]>([]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -63,6 +75,8 @@ export default function App() {
     setCustomFileName(null);
     setCleaningReport(null);
     setWorkbookSession(null);
+    setCohortState(null);
+    setMultiStudentPool([]);
     try {
       const [jsonRes, csvRes] = await Promise.all([fetch(DEDUP_JSON_URL), fetch(RAW_ERP_CSV_URL)]);
       if (!jsonRes.ok || !csvRes.ok) {
@@ -89,13 +103,41 @@ export default function App() {
       throw new Error('Uploaded dataset contained no recognizable academic unit rows.');
     }
     setError(null);
-    setAllAttempts(result.allAttempts);
-    setDedupUnits(result.deduplicated);
+    const distinctStudents = extractDistinctStudents(result.allAttempts);
+    if (distinctStudents.length > 1) {
+      const focalNo = distinctStudents[0].studentNo;
+      const focalAttempts = result.allAttempts.filter((r) => (r.student_no || r.name) === focalNo);
+      setMultiStudentPool(result.allAttempts);
+      setAllAttempts(focalAttempts);
+      setDedupUnits(deduplicateAttempts(focalAttempts));
+      setCohortState(
+        buildCohortFromMultiStudentRecords(result.allAttempts, focalNo, result.cleaningReport.fileName)
+      );
+    } else {
+      setMultiStudentPool([]);
+      setAllAttempts(result.allAttempts);
+      setDedupUnits(result.deduplicated);
+    }
     setCustomFileName(result.cleaningReport.fileName);
     setCleaningReport(result.cleaningReport);
     setWorkbookSession(result.session);
     setLedgerStageFilter('all');
     setLedgerDomainFilter('all');
+  };
+
+  const handleSelectFocalStudent = (studentNo: string) => {
+    if (multiStudentPool.length === 0) return;
+    const focalAttempts = multiStudentPool.filter((r) => (r.student_no || r.name) === studentNo);
+    if (focalAttempts.length === 0) return;
+    setAllAttempts(focalAttempts);
+    setDedupUnits(deduplicateAttempts(focalAttempts));
+    setCohortState(
+      buildCohortFromMultiStudentRecords(
+        multiStudentPool,
+        studentNo,
+        cohortState?.sourceLabel ?? 'Multi-Student Cohort'
+      )
+    );
   };
 
   const handleProcessFile = async (file: File): Promise<FormattedImportResult> => {
@@ -142,6 +184,7 @@ export default function App() {
     { id: 'overview', label: 'Overview', icon: <Compass className="w-4 h-4" /> },
     { id: 'analytics', label: 'Deep Analytics', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'predictive', label: 'Predictive Lab', icon: <Sliders className="w-4 h-4" /> },
+    { id: 'peer', label: 'Peer Comparison', icon: <Users className="w-4 h-4" /> },
     { id: 'ledger', label: 'Unit Ledger', icon: <Table2 className="w-4 h-4" /> },
   ];
 
@@ -315,6 +358,17 @@ export default function App() {
                 <span>{darkMode ? 'Light' : 'Dark'}</span>
               </button>
             </div>
+            {report && (
+              <button
+                type="button"
+                onClick={() => setPdfModalOpen(true)}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>Export PDF Report</span>
+              </button>
+            )}
+            <PWAInstallControl />
           </div>
         </aside>
 
@@ -395,200 +449,281 @@ export default function App() {
                   <span className="font-medium text-slate-700 dark:text-slate-300">
                     Current Standing: <strong className="text-slate-900 dark:text-slate-100">{report.honoursClassification}</strong>
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setPdfModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-colors whitespace-nowrap"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    Export PDF
+                  </button>
+                  <div className="lg:hidden">
+                    <PWAInstallControl />
+                  </div>
                 </div>
               </div>
 
               {/* 4-Column KPI Strip */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">Credit-Weighted Average</div>
-                  <div className="mt-1.5 flex items-baseline justify-between">
-                    <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                      {report.weightedAverage.toFixed(1)}%
-                    </span>
-                    <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                      Mean {report.unweightedMean.toFixed(1)}%
-                    </span>
-                  </div>
-                </div>
+                <KpiCardWithTooltip
+                  title="Credit-Weighted Average"
+                  primaryValue={`${report.weightedAverage.toFixed(1)}%`}
+                  secondaryValue={`Mean ${report.unweightedMean.toFixed(1)}%`}
+                  definition="Sum of (Effective Score × Unit Credits) divided by total attempted graded credits. Pending registrations are excluded."
+                  breakdown={[
+                    { label: 'Credit-Weighted Avg', value: `${report.weightedAverage.toFixed(2)}%` },
+                    { label: 'Unweighted Mean', value: `${report.unweightedMean.toFixed(2)}%` },
+                    { label: 'Graded Credits', value: `${report.attemptedGradedCredits}` },
+                    { label: 'Standing Tier', value: report.honoursClassification },
+                  ]}
+                />
 
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">Effective Cumulative GPA</div>
-                  <div className="mt-1.5 flex items-baseline justify-between">
-                    <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                      {report.effectiveGpa.toFixed(2)}
-                    </span>
-                    <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                      4.00 Scale
-                    </span>
-                  </div>
-                </div>
+                <KpiCardWithTooltip
+                  title="Effective Cumulative GPA"
+                  primaryValue={report.effectiveGpa.toFixed(2)}
+                  secondaryValue="4.00 Scale"
+                  definition="Credit-weighted GPA across graded units: A (≥70%) = 4.0, B (≥60%) = 3.0, C (≥50%) = 2.0, D (≥40%) = 1.0, F/INC = 0.0."
+                  breakdown={[
+                    { label: 'Effective GPA', value: `${report.effectiveGpa.toFixed(2)} / 4.00` },
+                    { label: 'Graded Units', value: `${report.gradedUnitsCount}` },
+                    {
+                      label: 'Passing vs. 0-GP Units',
+                      value: `${report.passedCount} Pass / ${report.failedCount + report.incCount} (F/INC)`,
+                    },
+                    { label: 'Attempted Graded Credits', value: `${report.attemptedGradedCredits}` },
+                  ]}
+                />
 
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">Graded Unit Pass Rate</div>
-                  <div className="mt-1.5 flex items-baseline justify-between">
-                    <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                      {report.passRateOnGraded.toFixed(1)}%
-                    </span>
-                    <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
-                      {report.passedCount} Pass · {report.failedCount} Fail · {report.incCount} INC
-                    </span>
-                  </div>
-                </div>
+                <KpiCardWithTooltip
+                  title="Graded Unit Pass Rate"
+                  primaryValue={`${report.passRateOnGraded.toFixed(1)}%`}
+                  secondaryValue={`${report.passedCount} Pass · ${report.failedCount} Fail · ${report.incCount} INC`}
+                  definition="Share of graded canonical units earning a passing grade (A–D, ≥40%). Pending registrations are excluded from the denominator."
+                  breakdown={[
+                    { label: 'Passed Units', value: `${report.passedCount} / ${report.gradedUnitsCount}` },
+                    { label: 'Failed Units (F)', value: `${report.failedCount}` },
+                    { label: 'Incomplete (INC)', value: `${report.incCount}` },
+                    { label: 'Pending Units', value: `${report.pendingCount}` },
+                  ]}
+                />
 
-                <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
-                  <div className="text-xs text-slate-500 dark:text-slate-400">Credits Cleared vs. Pending</div>
-                  <div className="mt-1.5 flex items-baseline justify-between">
-                    <span className="text-2xl font-bold font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                <KpiCardWithTooltip
+                  title="Credits Cleared vs. Pending"
+                  align="right"
+                  primaryValue={
+                    <>
                       {report.earnedCredits}
                       <span className="text-sm font-normal text-slate-400">/{report.totalCredits}</span>
-                    </span>
-                    <span className="text-xs font-mono text-blue-700 dark:text-blue-300 tabular-nums">
-                      {report.pendingCount} pending units
-                    </span>
-                  </div>
-                </div>
+                    </>
+                  }
+                  secondaryValue={`${report.pendingCount} pending units`}
+                  definition="Total credits earned from passed canonical units compared against active portfolio credits."
+                  breakdown={[
+                    { label: 'Earned Credits', value: `${report.earnedCredits}` },
+                    { label: 'Active Portfolio Credits', value: `${report.totalCredits}` },
+                    { label: 'Remaining Unpassed', value: `${Math.max(0, report.totalCredits - report.earnedCredits)}` },
+                    {
+                      label:
+                        excludeElectivePool && report.erpAudit.unselectedElectiveCount > 0
+                          ? 'Excluded Y5S1 Electives'
+                          : 'Canonical Units / Attempts',
+                      value:
+                        excludeElectivePool && report.erpAudit.unselectedElectiveCount > 0
+                          ? `${report.erpAudit.unselectedElectiveCount} (${report.erpAudit.unselectedElectiveCredits} cr)`
+                          : `${report.totalUnits} / ${report.totalAttempts}`,
+                    },
+                  ]}
+                />
               </div>
 
               {/* VIEW 1: OVERVIEW */}
               {activeTab === 'overview' && (
                 <div className="space-y-6">
-                  {/* Primary Focal Chart */}
-                  <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
-                    <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
-                      <div>
-                        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                          Semester Performance Trajectory &amp; Predictive Forecast
-                        </h2>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          Tracks credit-weighted performance across academic semesters with OLS trendline and 90% forecast interval into SEM1 26/27.
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => setActiveTab('predictive')}
-                        className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
-                      >
-                        Open What-If Simulator
-                      </button>
+                  {/* Overview Section Switcher */}
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div
+                      className="inline-flex items-center rounded-md border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-900 p-0.5"
+                      role="group"
+                      aria-label="Overview view filter"
+                    >
+                      {(
+                        [
+                          { id: 'all', label: 'All Overview' },
+                          { id: 'trajectory', label: 'Trajectory & Insights' },
+                          { id: 'roadmap', label: 'Graduation Roadmap' },
+                        ] as const
+                      ).map((viewOpt) => (
+                        <button
+                          key={viewOpt.id}
+                          type="button"
+                          onClick={() => setOverviewSubView(viewOpt.id)}
+                          className={`px-3 py-1.5 text-xs font-medium rounded transition-colors whitespace-nowrap shrink-0 ${
+                            overviewSubView === viewOpt.id
+                              ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 shadow-xs'
+                              : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          {viewOpt.label}
+                        </button>
+                      ))}
                     </div>
 
-                    <TrajectoryForecastChart
-                      chronologicalStages={report.chronologicalStages}
-                      curriculumStages={report.stageSummaries}
-                      trajectoryRegression={report.trajectoryRegression}
-                      onSelectStage={handleDrillStage}
-                    />
-                  </section>
+                    <span className="text-xs font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                      {report.earnedCredits} of {report.totalCredits} active credits cleared
+                    </span>
+                  </div>
 
-                  {/* 2-Column Analytical Insights + Grade Breakdown */}
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
-                    {/* Automated Diagnostic Insights */}
-                    <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col">
-                      <div className="pb-3 border-b border-slate-200 dark:border-slate-800">
-                        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                          Automated Diagnostic Findings
-                        </h2>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                          Statistical anomalies and inflection points extracted directly from the unit records.
-                        </p>
-                      </div>
-
-                      <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 flex-1">
-                        {report.insights.map((ins) => {
-                          const sevClass =
-                            ins.severity === 'critical'
-                              ? 'text-rose-700 dark:text-rose-400'
-                              : ins.severity === 'warning'
-                              ? 'text-amber-700 dark:text-amber-400'
-                              : ins.severity === 'positive'
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-blue-700 dark:text-blue-300';
-
-                          return (
-                            <div key={ins.id} className="py-3.5 first:pt-3 last:pb-0">
-                              <div className="flex items-center justify-between gap-2">
-                                <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                                  {ins.title}
-                                </span>
-                                <span className={`text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 ${sevClass}`}>
-                                  {ins.metricLabel}
-                                </span>
-                              </div>
-                              <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                                {ins.summary}
-                              </p>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </section>
-
-                    {/* Grade Distribution & Credit Composition */}
-                    <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
-                      <div>
-                        <div className="pb-3 border-b border-slate-200 dark:border-slate-800">
+                  {/* Primary Focal Chart */}
+                  {(overviewSubView === 'all' || overviewSubView === 'trajectory') && (
+                    <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5">
+                      <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
+                        <div>
                           <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-                            Grade Distribution &amp; Portfolio Audit
+                            Semester Performance Trajectory &amp; Predictive Forecast
                           </h2>
                           <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            Breakdown of all {report.totalUnits} canonical units and {report.supplementaryRegistrations} supplementary attempts.
+                            Tracks credit-weighted performance across academic semesters with OLS trendline and 90% forecast interval into SEM1 26/27.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setActiveTab('predictive')}
+                          className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline whitespace-nowrap shrink-0"
+                        >
+                          Open What-If Simulator
+                        </button>
+                      </div>
+
+                      <TrajectoryForecastChart
+                        chronologicalStages={report.chronologicalStages}
+                        curriculumStages={report.stageSummaries}
+                        trajectoryRegression={report.trajectoryRegression}
+                        onSelectStage={handleDrillStage}
+                      />
+                    </section>
+                  )}
+
+                  {/* Graduation Roadmap View */}
+                  {(overviewSubView === 'all' || overviewSubView === 'roadmap') && (
+                    <GraduationRoadmapView
+                      units={activeDedupUnits}
+                      report={report}
+                      onSelectUnit={setSelectedUnit}
+                      onSelectStage={handleDrillStage}
+                      onOpenPredictive={() => setActiveTab('predictive')}
+                    />
+                  )}
+
+                  {/* 2-Column Analytical Insights + Grade Breakdown */}
+                  {(overviewSubView === 'all' || overviewSubView === 'trajectory') && (
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
+                      {/* Automated Diagnostic Insights */}
+                      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col">
+                        <div className="pb-3 border-b border-slate-200 dark:border-slate-800">
+                          <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                            Automated Diagnostic Findings
+                          </h2>
+                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            Statistical anomalies and inflection points extracted directly from the unit records.
                           </p>
                         </div>
 
-                        <div className="mt-4 space-y-2.5">
-                          {report.gradeDistribution.map((g) => {
-                            const barColor =
-                              g.grade === 'A'
-                                ? 'bg-emerald-600'
-                                : g.grade === 'B'
-                                ? 'bg-blue-600'
-                                : g.grade === 'C'
-                                ? 'bg-sky-500'
-                                : g.grade === 'D'
-                                ? 'bg-slate-500'
-                                : g.grade === 'F'
-                                ? 'bg-rose-600'
-                                : g.grade === 'INC'
-                                ? 'bg-amber-500'
-                                : 'bg-slate-300 dark:bg-slate-700';
+                        <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 flex-1">
+                          {report.insights.map((ins) => {
+                            const sevClass =
+                              ins.severity === 'critical'
+                                ? 'text-rose-700 dark:text-rose-400'
+                                : ins.severity === 'warning'
+                                ? 'text-amber-700 dark:text-amber-400'
+                                : ins.severity === 'positive'
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-blue-700 dark:text-blue-300';
+
                             return (
-                              <div key={g.grade} className="flex items-center gap-3 text-xs">
-                                <span className="w-16 font-mono font-semibold text-slate-800 dark:text-slate-200">
-                                  {g.grade === 'PENDING' ? 'Pending' : `Grade ${g.grade}`}
-                                </span>
-                                <div className="flex-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                                  <div
-                                    className={`h-full rounded-full ${barColor}`}
-                                    style={{ width: `${Math.max(g.count > 0 ? 3 : 0, g.pct)}%` }}
-                                  />
+                              <div key={ins.id} className="py-3.5 first:pt-3 last:pb-0">
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                                    {ins.title}
+                                  </span>
+                                  <span className={`text-[11px] font-mono font-semibold whitespace-nowrap shrink-0 ${sevClass}`}>
+                                    {ins.metricLabel}
+                                  </span>
                                 </div>
-                                <span className="w-28 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                                  {g.count} ({g.credits} cr)
-                                </span>
+                                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                                  {ins.summary}
+                                </p>
                               </div>
                             );
                           })}
                         </div>
-                      </div>
+                      </section>
 
-                      <div className="mt-5 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
-                        <span>
-                          Repeated / Supplementary Units:{' '}
-                          <strong className="font-mono text-slate-900 dark:text-slate-100">
-                            {report.unitsWithMultipleAttempts.length} units
-                          </strong>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('analytics')}
-                          className="font-medium text-blue-600 dark:text-blue-400 hover:underline"
-                        >
-                          Inspect Attempt Audit
-                        </button>
-                      </div>
-                    </section>
-                  </div>
+                      {/* Grade Distribution & Credit Composition */}
+                      <section className="rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 flex flex-col justify-between">
+                        <div>
+                          <div className="pb-3 border-b border-slate-200 dark:border-slate-800">
+                            <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
+                              Grade Distribution &amp; Portfolio Audit
+                            </h2>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                              Breakdown of all {report.totalUnits} canonical units and {report.supplementaryRegistrations} supplementary attempts.
+                            </p>
+                          </div>
+
+                          <div className="mt-4 space-y-2.5">
+                            {report.gradeDistribution.map((g) => {
+                              const barColor =
+                                g.grade === 'A'
+                                  ? 'bg-emerald-600'
+                                  : g.grade === 'B'
+                                  ? 'bg-blue-600'
+                                  : g.grade === 'C'
+                                  ? 'bg-sky-500'
+                                  : g.grade === 'D'
+                                  ? 'bg-slate-500'
+                                  : g.grade === 'F'
+                                  ? 'bg-rose-600'
+                                  : g.grade === 'INC'
+                                  ? 'bg-amber-500'
+                                  : 'bg-slate-300 dark:bg-slate-700';
+                              return (
+                                <div key={g.grade} className="flex items-center gap-3 text-xs">
+                                  <span className="w-16 font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                    {g.grade === 'PENDING' ? 'Pending' : `Grade ${g.grade}`}
+                                  </span>
+                                  <div className="flex-1 h-2 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                    <div
+                                      className={`h-full rounded-full ${barColor}`}
+                                      style={{ width: `${Math.max(g.count > 0 ? 3 : 0, g.pct)}%` }}
+                                    />
+                                  </div>
+                                  <span className="w-28 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                                    {g.count} ({g.credits} cr)
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        <div className="mt-5 pt-3 border-t border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
+                          <span>
+                            Repeated / Supplementary Units:{' '}
+                            <strong className="font-mono text-slate-900 dark:text-slate-100">
+                              {report.unitsWithMultipleAttempts.length} units
+                            </strong>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setActiveTab('analytics')}
+                            className="font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                          >
+                            Inspect Attempt Audit
+                          </button>
+                        </div>
+                      </section>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -902,7 +1037,18 @@ export default function App() {
                 <PredictiveSimulatorPanel units={activeDedupUnits} report={report} />
               )}
 
-              {/* VIEW 4: UNIT LEDGER */}
+              {/* VIEW 4: PEER COMPARISON */}
+              {activeTab === 'peer' && (
+                <PeerComparisonView
+                  report={report}
+                  cohortState={cohortState}
+                  onSetCohortState={setCohortState}
+                  onSelectFocalStudent={multiStudentPool.length > 0 ? handleSelectFocalStudent : undefined}
+                  onSelectStage={handleDrillStage}
+                />
+              )}
+
+              {/* VIEW 5: UNIT LEDGER */}
               {activeTab === 'ledger' && (
                 <UnitLedgerTable
                   deduplicated={activeDedupUnits}
@@ -936,6 +1082,19 @@ export default function App() {
         currentAttempts={allAttempts}
         currentReport={report}
       />
+
+      {report && (
+        <PdfReportModal
+          isOpen={pdfModalOpen}
+          onClose={() => setPdfModalOpen(false)}
+          report={report}
+          units={activeDedupUnits}
+          excludeElectivePool={excludeElectivePool}
+          cohortState={cohortState}
+        />
+      )}
+
+      <OfflineIndicator />
     </div>
   );
 }

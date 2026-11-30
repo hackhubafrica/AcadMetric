@@ -210,3 +210,45 @@ export interface AcademicAnalyticsReport {
   }[];
   erpAudit: ErpAuditSummary;
 }
+
+export type CohortSourceMode = 'multi-student-erp' | 'cohort-summary-file' | 'manual-reference';
+
+export interface CohortStageBenchmark {
+  stage: string;
+  stageOrder: number;
+  cohortMean: number | null;
+  cohortMedian: number | null;
+  cohortP25: number | null;
+  cohortP75: number | null;
+  cohortStdDev: number | null;
+  cohortPassRate: number | null;
+  cohortSize: number;
+  studentStageScores?: number[];
+}
+
+export interface CohortComparisonRow {
+  stage: string;
+  stageOrder: number;
+  studentMean: number | null;
+  studentPassRate: number | null;
+  studentCredits: number;
+  cohortMean: number | null;
+  cohortMedian: number | null;
+  cohortP25: number | null;
+  cohortP75: number | null;
+  cohortPassRate: number | null;
+  cohortSize: number;
+  deltaScore: number | null;
+  deltaPassRate: number | null;
+  percentileRank: number | null;
+  zScore: number | null;
+}
+
+export interface CohortDatasetState {
+  sourceLabel: string;
+  mode: CohortSourceMode;
+  studentCount: number;
+  benchmarksByStage: Record<string, CohortStageBenchmark>;
+  availableStudents: { studentNo: string; name: string; unitCount: number }[];
+}
+
